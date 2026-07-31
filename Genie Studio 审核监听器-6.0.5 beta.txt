@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Genie Studio 审核监听器
 // @namespace    http://tampermonkey.net/
-// @version      6.0.4
-// @description  优化启动速度：延迟用户信息请求，样式完整
+// @version      6.0.5
+// @description  beta：工具栏控件自动获取预览链接，修复按钮禁用问题
 // @author       You
 // @match        https://tgs-geniestudio.agibot.com/*
 // @grant        GM_openInTab
@@ -45,11 +45,7 @@
     };
     let settings = GM_getValue(SETTINGS_KEY, defaultSettings);
     if (!settings.showFields || typeof settings.notifyEnabled === 'undefined') {
-        if (!settings.showFields) {
-            settings = defaultSettings;
-        } else {
-            settings.notifyEnabled = false;
-        }
+        settings = defaultSettings;
     }
 
     const TODAY = new Date().toLocaleDateString();
@@ -103,6 +99,7 @@
 
                         doneCount++;
                         GM_setValue(DONE_COUNT_KEY, doneCount);
+                        updateDailyStatsUI();
 
                         const urlMatch = location.href.match(/episodes\/(\d+)\/check/);
                         if (urlMatch) {
@@ -112,6 +109,7 @@
                                     GM_setValue(DONE_FRAMES_KEY, totalFrames);
                                 }
                                 updateTodayDisplay();
+                                updateDailyStatsUI();
                             });
                         } else {
                             updateTodayDisplay();
@@ -643,6 +641,47 @@
             margin-left: 4px;
             font-size: 9px;
         }
+
+        /* 工具栏控件样式 */
+        #audit-controls-wrapper {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+        .audit-toolbar-item {
+            background: rgba(49, 50, 68, 0.6);
+            border: 1px solid rgba(255,255,255,0.03);
+            border-radius: 8px;
+            padding: 4px 10px;
+            box-shadow: 0 2px 8px rgba(0,0,0,0.3);
+            font-size: 12px;
+            color: #cdd6f4;
+            display: flex;
+            align-items: center;
+            gap: 4px;
+            backdrop-filter: blur(5px);
+        }
+        .audit-toolbar-preview-btn {
+            cursor: pointer;
+            transition: all 0.15s ease;
+            border: 1px solid rgba(255,255,255,0.05);
+        }
+        .audit-toolbar-preview-btn:disabled {
+            background: rgba(69, 71, 90, 0.4) !important;
+            border-color: rgba(255,255,255,0.03) !important;
+            color: #6c7086 !important;
+            cursor: not-allowed;
+        }
+        .audit-toolbar-preview-btn:not(:disabled) {
+            background: rgba(203, 166, 247, 0.15);
+            border-color: rgba(203, 166, 247, 0.25);
+            color: #cba6f7;
+        }
+        .audit-toolbar-preview-btn:not(:disabled):hover {
+            background: rgba(203, 166, 247, 0.3);
+            border-color: #cba6f7;
+            color: #fff;
+        }
     `;
     document.head.appendChild(style);
 
@@ -653,7 +692,7 @@
     panel.innerHTML = `
         <div id="audit-header">
             <div class="header-left">
-                <div class="title">待审核工作台 v6.0.4</div>
+                <div class="title">待审核工作台 v6.0.5</div>
             </div>
             <div class="btns">
                 <button id="audit-turbo-btn" class="turbo-off" title="自动打开审核链接">⚡ Turbo OFF</button>
@@ -710,7 +749,7 @@
                 </div>
                 <div class="settings-footer" id="settings-footer">
                     <span id="footer-user">加载中...</span>
-                    <span>V 6.0.4 beta</span>
+                    <span>V 6.0.5 beta</span>
                 </div>
             </div>
         </div>
@@ -732,7 +771,6 @@
     });
     document.addEventListener('mouseup', () => { dragging = false; });
 
-    // 双击标题栏展开/收起
     document.getElementById('audit-header').addEventListener('dblclick', (e) => {
         if (e.target.tagName === 'BUTTON') return;
         panel.classList.toggle('minimized');
@@ -855,6 +893,19 @@
         }
     }
 
+    function updateToolbarPreviewBtn(url) {
+        const tbBtn = document.getElementById('audit-preview-btn');
+        if (!tbBtn) return;
+        if (url) {
+            tbBtn.disabled = false;
+            tbBtn.setAttribute('data-url', url);
+            tbBtn.title = '打开第一帧预览';
+        } else {
+            tbBtn.disabled = true;
+            tbBtn.title = '预览链接尚未获取';
+        }
+    }
+
     async function updatePreviewButton(mapRef, key, taskId, jobId) {
         const entry = mapRef.get(key);
         if (!entry) return;
@@ -875,6 +926,11 @@
                 entry.domEl.appendChild(btn);
             }
             entry.previewUrl = url;
+        }
+        // 同步工具栏按钮状态（如果恰好是当前页面的job）
+        const match = location.href.match(/tasks\/(\d+)\/jobs\/(\d+)\/episodes/);
+        if (match && match[1] == taskId && match[2] == jobId) {
+            updateToolbarPreviewBtn(url);
         }
     }
 
@@ -1036,6 +1092,7 @@
             inline.style.transform = 'scale(1.1)';
             setTimeout(() => { inline.style.transform = 'scale(1)'; }, 150);
         }
+        updateDailyStatsUI();
     }
 
     function updatePanelState() {
@@ -1056,6 +1113,7 @@
         GM_setValue(DONE_FRAMES_KEY, 0);
         updateTodayDisplay();
         updateStats('🔄 日统计已清零');
+        updateDailyStatsUI();
     }
 
     function expandPanel() {
@@ -1114,6 +1172,136 @@
         hideSettingsPage();
         updateStats('设置已保存');
     }
+
+    // ========== 审核页工具栏控件 ==========
+    function isCheckPage() {
+        return /\/episodes\/\d+\/check/.test(location.href);
+    }
+
+    function updateDailyStatsUI() {
+        const el = document.getElementById('audit-daily-stats');
+        if (el) {
+            el.innerHTML = `<span>📊 今日: ${doneCount} | ⏱ ${formatTime(totalFrames)}</span>`;
+        }
+    }
+
+    function injectHeaderControls(controlsBar) {
+        if (!controlsBar || document.getElementById('audit-daily-stats')) return;
+
+        const firstNativeLabel = controlsBar.querySelector('.header-tool-label');
+        if (firstNativeLabel) {
+            firstNativeLabel.style.marginLeft = 'auto';
+        }
+
+        const wrapper = document.createElement('div');
+        wrapper.id = 'audit-controls-wrapper';
+        wrapper.style.cssText = 'display:flex;align-items:center;gap:8px;';
+
+        const statsEl = document.createElement('div');
+        statsEl.id = 'audit-daily-stats';
+        statsEl.className = 'audit-toolbar-item';
+        statsEl.innerHTML = `<span>📊 今日: ${doneCount} | ⏱ ${formatTime(totalFrames)}</span>`;
+
+        const previewBtn = document.createElement('button');
+        previewBtn.id = 'audit-preview-btn';
+        previewBtn.className = 'audit-toolbar-item audit-toolbar-preview-btn';
+        previewBtn.textContent = '👁️ 打开第一帧';
+        previewBtn.disabled = true;
+        previewBtn.title = '预览链接尚未获取';
+        previewBtn.addEventListener('click', async () => {
+            if (!previewBtn.disabled) {
+                const url = previewBtn.getAttribute('data-url');
+                if (url) GM_openInTab(url, { active: true });
+                return;
+            }
+            // 禁用状态下再次尝试获取
+            const match = location.href.match(/tasks\/(\d+)\/jobs\/(\d+)\/episodes/);
+            if (match) {
+                const url = await fetchPreviewUrl(match[1], match[2]);
+                updateToolbarPreviewBtn(url);
+                if (url) {
+                    previewBtn.setAttribute('data-url', url);
+                    GM_openInTab(url, { active: true });
+                }
+            }
+        });
+
+        wrapper.appendChild(statsEl);
+        wrapper.appendChild(previewBtn);
+        controlsBar.insertBefore(wrapper, controlsBar.firstChild);
+
+        // 异步加载预览URL
+        (async () => {
+            const match = location.href.match(/tasks\/(\d+)\/jobs\/(\d+)\/episodes/);
+            if (match) {
+                const url = await fetchPreviewUrl(match[1], match[2]);
+                updateToolbarPreviewBtn(url);
+            }
+        })();
+    }
+
+    function removeHeaderControls() {
+        const wrapper = document.getElementById('audit-controls-wrapper');
+        if (wrapper) wrapper.remove();
+        const firstNativeLabel = document.querySelector('.header-tool-controls .header-tool-label');
+        if (firstNativeLabel) {
+            firstNativeLabel.style.marginLeft = '';
+        }
+    }
+
+    let controlsObserver = null;
+    function startObservingControls() {
+        if (controlsObserver) return;
+        controlsObserver = new MutationObserver(() => {
+            const controlsBar = document.querySelector('.header-tool-controls');
+            if (controlsBar && !document.getElementById('audit-daily-stats')) {
+                injectHeaderControls(controlsBar);
+                stopObservingControls();
+            }
+        });
+        controlsObserver.observe(document.body, { childList: true, subtree: true });
+    }
+    function stopObservingControls() {
+        if (controlsObserver) {
+            controlsObserver.disconnect();
+            controlsObserver = null;
+        }
+    }
+
+    function toggleFloatingPanel() {
+        if (isCheckPage()) {
+            panel.style.display = 'none';
+            const controlsBar = document.querySelector('.header-tool-controls');
+            if (controlsBar && !document.getElementById('audit-daily-stats')) {
+                injectHeaderControls(controlsBar);
+            } else if (!controlsBar) {
+                startObservingControls();
+            }
+        } else {
+            panel.style.display = '';
+            removeHeaderControls();
+            stopObservingControls();
+        }
+    }
+
+    let lastUrl = location.href;
+    function onUrlChange() {
+        if (location.href !== lastUrl) {
+            lastUrl = location.href;
+            toggleFloatingPanel();
+        }
+    }
+    const _pushState = history.pushState;
+    history.pushState = function(...args) {
+        _pushState.apply(this, args);
+        onUrlChange();
+    };
+    const _replaceState = history.replaceState;
+    history.replaceState = function(...args) {
+        _replaceState.apply(this, args);
+        onUrlChange();
+    };
+    window.addEventListener('popstate', onUrlChange);
 
     // ========== 扫描逻辑 ==========
     async function scanAll() {
@@ -1308,11 +1496,7 @@
         (async function() {
             try {
                 const res = await fetch('https://tgs-geniestudio.agibot.com/data/api/v1/user/current', {
-                    headers: {
-                        'accept': 'application/json, text/plain, */*',
-                        'authorization': TOKEN,
-                        'sec-fetch-site': 'same-origin'
-                    },
+                    headers: { 'accept': 'application/json, text/plain, */*', 'authorization': TOKEN, 'sec-fetch-site': 'same-origin' },
                     credentials: 'include'
                 });
                 if (res.ok) {
@@ -1333,6 +1517,8 @@
             }
         })();
     }, 500);
+
+    toggleFloatingPanel();
 
     updatePanelState();
     updateStats('所有功能已就绪');
