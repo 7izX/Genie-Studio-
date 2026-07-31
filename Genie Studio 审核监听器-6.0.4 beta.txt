@@ -34,6 +34,7 @@
     const SETTINGS_KEY = 'audit_monitor_settings';
     const defaultSettings = {
         interval: 2000,
+        notifyEnabled: false,
         showFields: {
             taskId: false,
             jobId: false,
@@ -43,7 +44,13 @@
         }
     };
     let settings = GM_getValue(SETTINGS_KEY, defaultSettings);
-    if (!settings.showFields) settings = defaultSettings;
+    if (!settings.showFields || typeof settings.notifyEnabled === 'undefined') {
+        if (!settings.showFields) {
+            settings = defaultSettings;
+        } else {
+            settings.notifyEnabled = false;
+        }
+    }
 
     const TODAY = new Date().toLocaleDateString();
     const DONE_COUNT_KEY = 'audit_done_count_' + TODAY;
@@ -289,6 +296,16 @@
         }
         #audit-header button:hover .tooltip {
             display: block;
+        }
+        #audit-header button.close-btn {
+            background: rgba(243, 139, 168, 0.2);
+            border: 1px solid rgba(243, 139, 168, 0.3);
+            color: #f38ba8;
+            padding: 5px 9px;
+        }
+        #audit-header button.close-btn:hover {
+            background: rgba(243, 139, 168, 0.4);
+            color: #f5c2e7;
         }
 
         #audit-sub-row {
@@ -632,7 +649,7 @@
     // ========== 面板 HTML ==========
     const panel = document.createElement('div');
     panel.id = 'audit-panel';
-    panel.className = 'stopped-state';
+    panel.className = 'stopped-state minimized';
     panel.innerHTML = `
         <div id="audit-header">
             <div class="header-left">
@@ -642,7 +659,8 @@
                 <button id="audit-turbo-btn" class="turbo-off" title="自动打开审核链接">⚡ Turbo OFF</button>
                 <button id="audit-start-btn" class="stopped">▶ 开始</button>
                 <button id="audit-settings-btn" title="设置">⚙️<span class="tooltip">设置</span></button>
-                <button id="audit-min-btn">─</button>
+                <button id="audit-min-btn">□</button>
+                <button id="audit-close-btn" class="close-btn" title="关闭">✕</button>
             </div>
         </div>
         <div id="audit-sub-row">
@@ -665,6 +683,12 @@
                     <div class="setting-group">
                         <label>刷新间隔（毫秒）</label>
                         <input type="number" id="setting-interval" value="${settings.interval}" min="1000" step="500">
+                    </div>
+                    <div class="setting-group">
+                        <label>通知设置</label>
+                        <div class="checkbox-group">
+                            <label><input type="checkbox" id="notify-enabled" ${settings.notifyEnabled ? 'checked' : ''}> 启用桌面通知</label>
+                        </div>
                     </div>
                     <div class="setting-group">
                         <label>卡片显示字段</label>
@@ -707,6 +731,14 @@
         panel.style.right = 'auto';
     });
     document.addEventListener('mouseup', () => { dragging = false; });
+
+    // 双击标题栏展开/收起
+    document.getElementById('audit-header').addEventListener('dblclick', (e) => {
+        if (e.target.tagName === 'BUTTON') return;
+        panel.classList.toggle('minimized');
+        const minBtn = document.getElementById('audit-min-btn');
+        if (minBtn) minBtn.textContent = panel.classList.contains('minimized') ? '□' : '─';
+    });
 
     let episodeMap = new Map();
     let episodeSet = new Set();
@@ -1026,7 +1058,16 @@
         updateStats('🔄 日统计已清零');
     }
 
+    function expandPanel() {
+        if (panel.classList.contains('minimized')) {
+            panel.classList.remove('minimized');
+            const minBtn = document.getElementById('audit-min-btn');
+            if (minBtn) minBtn.textContent = '─';
+        }
+    }
+
     function showSettingsPage() {
+        expandPanel();
         document.getElementById('tab-pending').classList.remove('active');
         document.getElementById('tab-rework').classList.remove('active');
         document.getElementById('settings-page').classList.add('active');
@@ -1057,6 +1098,7 @@
             return;
         }
         settings.interval = intervalVal;
+        settings.notifyEnabled = document.getElementById('notify-enabled').checked;
         settings.showFields.taskId = document.getElementById('show-taskid').checked;
         settings.showFields.jobId = document.getElementById('show-jobid').checked;
         settings.showFields.episodeId = document.getElementById('show-episodeid').checked;
@@ -1132,7 +1174,7 @@
                                 };
                                 addOrUpdatePanelItem(info, 'tab-pending', episodeMap, null);
                                 updatePreviewButton(episodeMap, key, task.id, job.id);
-                                if (Notification.permission === 'granted') {
+                                if (settings.notifyEnabled && Notification.permission === 'granted') {
                                     new Notification('新的待审核', { body: `${task.name} · ${job.name}`, requireInteraction: true });
                                 }
                             }
@@ -1193,6 +1235,7 @@
 
     document.querySelectorAll('#audit-tabs .tab-btn').forEach(btn => {
         btn.addEventListener('click', function() {
+            expandPanel();
             hideSettingsPage();
             document.querySelectorAll('#audit-tabs .tab-btn').forEach(b => b.classList.remove('active'));
             document.querySelectorAll('.tab-content').forEach(c => c.classList.remove('active'));
@@ -1202,6 +1245,7 @@
     });
 
     document.getElementById('audit-turbo-btn').addEventListener('click', function() {
+        expandPanel();
         isTurbo = !isTurbo;
         this.textContent = isTurbo ? '⚡ Turbo ON' : '⚡ Turbo OFF';
         this.className = isTurbo ? 'turbo-on' : 'turbo-off';
@@ -1209,6 +1253,7 @@
     });
 
     document.getElementById('audit-start-btn').addEventListener('click', async function() {
+        expandPanel();
         if (isRunning) {
             isRunning = false;
             clearInterval(timerId);
@@ -1218,7 +1263,7 @@
             updateStats('已停止');
         } else {
             isRunning = true;
-            if (Notification.permission === 'default') await Notification.requestPermission();
+            if (settings.notifyEnabled && Notification.permission === 'default') await Notification.requestPermission();
             this.textContent = '■ 停止';
             this.className = 'running';
             ['tab-pending', 'tab-rework'].forEach(id => {
@@ -1243,6 +1288,19 @@
     document.getElementById('audit-min-btn').addEventListener('click', function() {
         panel.classList.toggle('minimized');
         this.textContent = panel.classList.contains('minimized') ? '□' : '─';
+    });
+
+    document.getElementById('audit-close-btn').addEventListener('click', function() {
+        if (isRunning) {
+            isRunning = false;
+            clearInterval(timerId);
+            timerId = null;
+        }
+        if (timerId) {
+            clearInterval(timerId);
+            timerId = null;
+        }
+        panel.remove();
     });
 
     // ========== 延迟加载用户信息 ==========
