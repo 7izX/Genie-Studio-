@@ -172,8 +172,6 @@ A：完成量基于页面弹出的"标注成功"消息自动计数，若页面�
 **姚卓希**
 桂林电子科技大学
 
----
-
 # 主要贡献者
 
 <img src="https://github.com/Hongwei-name.png" width="100" height="100" style="border-radius: 50%; object-fit: cover;" alt="Hongwei-name">
