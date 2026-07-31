@@ -1084,7 +1084,7 @@
         const userEl = document.getElementById('footer-user');
         if (!userEl) return;
         const displayName = window.__auditMonitorUser || '未知用户';
-        if (displayName === '姚卓希') {
+        if (displayName === '姚卓希' || displayName === '陈洪伟') {
             userEl.innerHTML = `${displayName} <span class="user-badge">Admin</span>`;
         } else {
             userEl.innerHTML = `${displayName} <span class="user-badge">FreeUser</span>`;
