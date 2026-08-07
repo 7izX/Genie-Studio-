@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Genie Studio 审核监听器
 // @namespace    http://tampermonkey.net/
-// @version      6.0.5
-// @description  beta：工具栏控件自动获取预览链接，修复按钮禁用问题
+// @version      6.0.6
+// @description  beta：修复扫描数据丢失，移除100条限制，扫描中标签页绿色风格
 // @author       You
 // @match        https://tgs-geniestudio.agibot.com/*
 // @grant        GM_openInTab
@@ -406,6 +406,10 @@
         .audit-item.rework {
             border-left-color: #fab387;
         }
+        .audit-item.scanning-item {
+            border-left-color: #a6e3a1;
+            background: rgba(166, 227, 161, 0.05);
+        }
         .audit-item::after {
             content: '';
             position: absolute;
@@ -416,6 +420,9 @@
         }
         .audit-item.rework::after {
             background: linear-gradient(135deg, transparent 60%, rgba(250, 179, 135, 0.05) 100%);
+        }
+        .audit-item.scanning-item::after {
+            background: linear-gradient(135deg, transparent 60%, rgba(166, 227, 161, 0.05) 100%);
         }
         .audit-item:hover {
             background: rgba(49, 50, 68, 0.9);
@@ -433,6 +440,9 @@
         }
         .audit-item.rework .task-name {
             color: #fab387;
+        }
+        .audit-item.scanning-item .task-name {
+            color: #a6e3a1;
         }
         .audit-item .job-name {
             color: #bac2de;
@@ -692,7 +702,7 @@
     panel.innerHTML = `
         <div id="audit-header">
             <div class="header-left">
-                <div class="title">待审核工作台 v6.0.5</div>
+                <div class="title">待审核工作台 v6.0.6</div>
             </div>
             <div class="btns">
                 <button id="audit-turbo-btn" class="turbo-off" title="自动打开审核链接">⚡ Turbo OFF</button>
@@ -713,10 +723,12 @@
         <div id="audit-tabs">
             <button class="tab-btn active" data-tab="pending">🔴 待审核</button>
             <button class="tab-btn" data-tab="rework">🔄 返工数据</button>
+            <button class="tab-btn" data-tab="scanning">🟢 扫描中</button>
         </div>
         <div id="audit-body">
             <div class="tab-content active" id="tab-pending"><div class="empty-msg">点击"开始"启动监听</div></div>
             <div class="tab-content" id="tab-rework"><div class="empty-msg">点击"开始"启动监听</div></div>
+            <div class="tab-content" id="tab-scanning"><div class="empty-msg">等待扫描...</div></div>
             <div id="settings-page">
                 <div class="settings-content">
                     <div class="setting-group">
@@ -749,7 +761,7 @@
                 </div>
                 <div class="settings-footer" id="settings-footer">
                     <span id="footer-user">加载中...</span>
-                    <span>V 6.0.5 beta</span>
+                    <span>V 6.0.6 beta</span>
                 </div>
             </div>
         </div>
@@ -791,6 +803,7 @@
     const MAX_TURBO_OPENS = 5;
 
     const previewCache = new Map();
+    let scanningTasks = new Map();
 
     const HEADERS = {
         'accept': 'application/json, text/plain, */*',
@@ -927,7 +940,6 @@
             }
             entry.previewUrl = url;
         }
-        // 同步工具栏按钮状态（如果恰好是当前页面的job）
         const match = location.href.match(/tasks\/(\d+)\/jobs\/(\d+)\/episodes/);
         if (match && match[1] == taskId && match[2] == jobId) {
             updateToolbarPreviewBtn(url);
@@ -1037,14 +1049,6 @@
             container.insertBefore(item, container.firstChild);
             mapRef.set(info.key, { info, domEl: item, previewUrl });
         }
-
-        const children = container.querySelectorAll('.audit-item');
-        if (children.length > 100) {
-            const last = children[children.length - 1];
-            const lastKey = last.getAttribute('data-key');
-            if (lastKey) mapRef.delete(lastKey);
-            last.remove();
-        }
     }
 
     function refreshAllCards() {
@@ -1128,6 +1132,7 @@
         expandPanel();
         document.getElementById('tab-pending').classList.remove('active');
         document.getElementById('tab-rework').classList.remove('active');
+        document.getElementById('tab-scanning').classList.remove('active');
         document.getElementById('settings-page').classList.add('active');
         document.querySelectorAll('#audit-tabs .tab-btn').forEach(b => b.classList.remove('active'));
         updateFooterUser();
@@ -1214,7 +1219,6 @@
                 if (url) GM_openInTab(url, { active: true });
                 return;
             }
-            // 禁用状态下再次尝试获取
             const match = location.href.match(/tasks\/(\d+)\/jobs\/(\d+)\/episodes/);
             if (match) {
                 const url = await fetchPreviewUrl(match[1], match[2]);
@@ -1230,7 +1234,6 @@
         wrapper.appendChild(previewBtn);
         controlsBar.insertBefore(wrapper, controlsBar.firstChild);
 
-        // 异步加载预览URL
         (async () => {
             const match = location.href.match(/tasks\/(\d+)\/jobs\/(\d+)\/episodes/);
             if (match) {
@@ -1303,6 +1306,32 @@
     };
     window.addEventListener('popstate', onUrlChange);
 
+    // ========== 扫描中标签页更新 ==========
+    function updateScanningTab() {
+        const container = document.getElementById('tab-scanning');
+        if (!container) return;
+
+        if (scanningTasks.size === 0) {
+            if (isRunning) {
+                container.innerHTML = '<div class="empty-msg">扫描完成</div>';
+            } else {
+                container.innerHTML = '<div class="empty-msg">等待扫描...</div>';
+            }
+            return;
+        }
+
+        let html = '';
+        scanningTasks.forEach(task => {
+            html += `
+                <div class="audit-item scanning-item">
+                    <div class="task-name">${escapeHtml(task.taskName)}</div>
+                    <div class="job-name" style="font-size:10px;color:#6c7086;">Task #${task.taskId}</div>
+                </div>
+            `;
+        });
+        container.innerHTML = html;
+    }
+
     // ========== 扫描逻辑 ==========
     async function scanAll() {
         if (!isRunning) return;
@@ -1318,83 +1347,99 @@
             const targetTasks = tasks.filter(hasScreeningPending);
             updateStats(`扫描中... (${targetTasks.length}个Task)`);
 
-            const taskPromises = targetTasks.map(task => (async () => {
-                const jobs = await getJobs(task.id);
+            // 扫描中标签页
+            scanningTasks.clear();
+            targetTasks.forEach(task => {
+                scanningTasks.set(task.id, { taskId: task.id, taskName: task.name || '未知任务' });
+            });
+            updateScanningTab();
+
+            // 逐个处理 Task，避免并发异常导致数据丢失
+            for (const task of targetTasks) {
                 if (!isRunning) return;
-                const uncheckedJobs = jobs.filter(j => (j.not_check_count || 0) > 0);
-                const reworkJobs = jobs.filter(j => (j.review_result_count?.unapproved_cnt || 0) > 0);
+                try {
+                    const jobs = await getJobs(task.id);
+                    const uncheckedJobs = jobs.filter(j => (j.not_check_count || 0) > 0);
+                    const reworkJobs = jobs.filter(j => (j.review_result_count?.unapproved_cnt || 0) > 0);
 
-                const allJobIds = new Set([...uncheckedJobs.map(j => j.id), ...reworkJobs.map(j => j.id)]);
-                const needEpisodesJobs = jobs.filter(j => allJobIds.has(j.id));
-                const jobEpisodesList = await Promise.all(needEpisodesJobs.map(job =>
-                    getEpisodes(task.id, job.id).then(episodes => ({ task, job, episodes }))
-                ));
+                    const allJobIds = new Set([...uncheckedJobs.map(j => j.id), ...reworkJobs.map(j => j.id)]);
+                    const needEpisodesJobs = jobs.filter(j => allJobIds.has(j.id));
 
-                for (const { job, episodes } of jobEpisodesList) {
-                    if (!isRunning) return;
-                    const isUnchecked = uncheckedJobs.some(j => j.id === job.id);
-                    const isRework = reworkJobs.some(j => j.id === job.id);
+                    // 并发获取 Episode
+                    const jobEpisodesList = await Promise.all(
+                        needEpisodesJobs.map(job =>
+                            getEpisodes(task.id, job.id)
+                                .then(episodes => ({ task, job, episodes }))
+                                .catch(() => ({ task, job, episodes: [] }))
+                        )
+                    );
 
-                    for (const ep of episodes) {
-                        if (!isRunning) return;
-                        const key = makeKey(task.id, job.id, ep.id);
-                        const checkUrl = buildCheckUrl(task.id, job.id, ep.id);
+                    for (const { job, episodes } of jobEpisodesList) {
+                        const isUnchecked = uncheckedJobs.some(j => j.id === job.id);
+                        const isRework = reworkJobs.some(j => j.id === job.id);
 
-                        if (isUnchecked && ep.status === 'not_check') {
-                            serverNotCheckKeys.add(key);
-                            if (!episodeSet.has(key)) {
-                                episodeSet.add(key);
-                                newPending++;
-                                let autoOpened = false;
-                                if (isTurbo && !autoOpenedSet.has(key) && turboOpened < MAX_TURBO_OPENS) {
-                                    setTimeout(() => GM_openInTab(checkUrl, { active: false }), TURBO_DELAY);
-                                    autoOpenedSet.add(key);
-                                    autoOpened = true;
-                                    turboOpened++;
-                                }
-                                const info = {
-                                    key, task_id: task.id, task_name: task.name || '',
-                                    job_id: job.id, job_name: job.name || '',
-                                    episode_id: ep.id, check_url: checkUrl,
-                                    found_time: new Date().toLocaleString(),
-                                    isRework: false,
-                                    autoOpened
-                                };
-                                addOrUpdatePanelItem(info, 'tab-pending', episodeMap, null);
-                                updatePreviewButton(episodeMap, key, task.id, job.id);
-                                if (settings.notifyEnabled && Notification.permission === 'granted') {
-                                    new Notification('新的待审核', { body: `${task.name} · ${job.name}`, requireInteraction: true });
+                        for (const ep of episodes) {
+                            const key = makeKey(task.id, job.id, ep.id);
+                            const checkUrl = buildCheckUrl(task.id, job.id, ep.id);
+
+                            // 待审核
+                            if (isUnchecked && ep.status === 'not_check') {
+                                serverNotCheckKeys.add(key);
+                                if (!episodeSet.has(key)) {
+                                    episodeSet.add(key);
+                                    newPending++;
+                                    let autoOpened = false;
+                                    if (isTurbo && !autoOpenedSet.has(key) && turboOpened < MAX_TURBO_OPENS) {
+                                        setTimeout(() => GM_openInTab(checkUrl, { active: false }), TURBO_DELAY);
+                                        autoOpenedSet.add(key);
+                                        autoOpened = true;
+                                        turboOpened++;
+                                    }
+                                    const info = {
+                                        key, task_id: task.id, task_name: task.name || '',
+                                        job_id: job.id, job_name: job.name || '',
+                                        episode_id: ep.id, check_url: checkUrl,
+                                        found_time: new Date().toLocaleString(),
+                                        isRework: false,
+                                        autoOpened
+                                    };
+                                    addOrUpdatePanelItem(info, 'tab-pending', episodeMap, null);
+                                    updatePreviewButton(episodeMap, key, task.id, job.id);
+                                    if (settings.notifyEnabled && Notification.permission === 'granted') {
+                                        new Notification('新的待审核', { body: `${task.name} · ${job.name}`, requireInteraction: true });
+                                    }
                                 }
                             }
-                        }
 
-                        if (isRework && isReworkEpisode(ep)) {
-                            serverReworkKeys.add(key);
-                            if (!reworkSet.has(key)) {
-                                reworkSet.add(key);
-                                newRework++;
-                                const reworkInfo = getReworkInfo(ep);
-                                const info = {
-                                    key, task_id: task.id, task_name: task.name || '',
-                                    job_id: job.id, job_name: job.name || '',
-                                    episode_id: ep.id, check_url: checkUrl,
-                                    rework_reason: reworkInfo.reason,
-                                    rework_checker: reworkInfo.checker,
-                                    found_time: new Date().toLocaleString(),
-                                    isRework: true,
-                                    autoOpened: false
-                                };
-                                addOrUpdatePanelItem(info, 'tab-rework', reworkMap, null);
-                                updatePreviewButton(reworkMap, key, task.id, job.id);
+                            // 返工
+                            if (isRework && isReworkEpisode(ep)) {
+                                serverReworkKeys.add(key);
+                                if (!reworkSet.has(key)) {
+                                    reworkSet.add(key);
+                                    newRework++;
+                                    const reworkInfo = getReworkInfo(ep);
+                                    const info = {
+                                        key, task_id: task.id, task_name: task.name || '',
+                                        job_id: job.id, job_name: job.name || '',
+                                        episode_id: ep.id, check_url: checkUrl,
+                                        rework_reason: reworkInfo.reason,
+                                        rework_checker: reworkInfo.checker,
+                                        found_time: new Date().toLocaleString(),
+                                        isRework: true,
+                                        autoOpened: false
+                                    };
+                                    addOrUpdatePanelItem(info, 'tab-rework', reworkMap, null);
+                                    updatePreviewButton(reworkMap, key, task.id, job.id);
+                                }
                             }
                         }
                     }
+                } catch (taskErr) {
+                    console.warn('[scanAll] Task处理失败:', task.id, taskErr);
                 }
-            })());
+            }
 
-            await Promise.all(taskPromises);
-            if (!isRunning) return;
-
+            // 清理已消失的数据
             for (let [key, entry] of episodeMap) {
                 if (!serverNotCheckKeys.has(key)) {
                     entry.domEl.remove();
@@ -1413,8 +1458,10 @@
 
             checkEmptyTab('tab-pending');
             checkEmptyTab('tab-rework');
+
             const turboInfo = isTurbo ? ` · ⚡${turboOpened}` : '';
             updateStats(`待审:${episodeMap.size} 返工:${reworkMap.size} · +${newPending}+${newRework}${turboInfo} · ${new Date().toLocaleTimeString()}`);
+
         } catch (err) {
             console.error('[scanAll] 异常:', err);
             updateStats('错误: ' + err.message);
@@ -1449,6 +1496,8 @@
             this.textContent = '▶ 开始';
             this.className = 'stopped';
             updateStats('已停止');
+            scanningTasks.clear();
+            updateScanningTab();
         } else {
             isRunning = true;
             if (settings.notifyEnabled && Notification.permission === 'default') await Notification.requestPermission();
